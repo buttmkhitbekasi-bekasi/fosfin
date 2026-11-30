@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FumiTrack Pro</title>
+<link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#166534">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4"></script>
@@ -15,6 +16,8 @@
     <div><b class="text-lg">FumiTrack Pro</b><div class="text-xs text-emerald-200">Monitoring Konsentrasi Fosfin · Badan Karantina Indonesia</div></div>
   </div>
   <div class="flex gap-2 items-center">
+    <span id="netBadge" class="text-xs"></span>
+    <button id="btnSync" onclick="syncQueue(true)" class="hidden bg-amber-400 text-slate-900 px-3 py-1.5 rounded font-semibold text-xs"></button>
     <button onclick="$('xlsxIn').click()" class="bg-white/15 border border-white/30 px-3 py-1.5 rounded font-semibold">Impor Excel</button>
     <input id="xlsxIn" type="file" accept=".xlsx,.xls" class="hidden" onchange="importXlsx(event)">
     <select id="sessSel" class="text-slate-800 rounded p-1.5"></select>
@@ -39,12 +42,14 @@
   <div id="tab-matrix" class="tab bg-white rounded-xl border overflow-auto max-h-[620px]"></div>
   <div id="tab-chart" class="tab hidden bg-white rounded-xl border p-4"><div class="h-[420px]"><canvas id="cv"></canvas></div></div>
   <div id="tab-entry" class="tab hidden space-y-3">
-    <div class="bg-white rounded-xl border p-4 flex items-center gap-3">
-      <b>Titik pengamatan (jam ke-):</b><select id="hSel" onchange="renderForm()" class="border rounded p-2"></select>
+    <div class="bg-white rounded-xl border p-4 flex flex-wrap items-center gap-3">
+      <b>Titik pengamatan (jam ke-):</b><select id="hSel" onchange="curHour=+this.value;renderForm()" class="border rounded p-2"></select>
+      <label class="text-xs flex items-center gap-1">Nama petugas<input id="operator" class="border rounded p-1.5 w-40" placeholder="wajib diisi" oninput="localStorage.setItem('fumi_name',this.value)"></label>
       <span class="text-xs text-slate-500">Tiap dosis disimpan terpisah.</span>
     </div>
     <div id="doseCards" class="grid lg:grid-cols-3 gap-3"></div>
   </div>
+  <div id="tab-audit" class="tab hidden bg-white rounded-xl border p-4 overflow-auto"></div>
   <div id="tab-ct" class="tab hidden bg-white rounded-xl border p-4 overflow-auto"></div>
 </main>
 <div id="toast" class="fixed bottom-4 right-4 bg-slate-900 text-white px-4 py-2 rounded-lg hidden"></div>
@@ -57,7 +62,7 @@ const sb = supabase.createClient(SB_URL, SB_KEY);
 
 const DOSES = [2, 3, 4], POS = ["atas", "tengah", "bawah"], K = 719;
 const COLORS = {2: "#16a34a", 3: "#2563eb", 4: "#9333ea"};
-let sess = null, rows = [], chart = null;
+let sess = null, rows = [], chart = null, curHour = null;
 
 const $ = id => document.getElementById(id);
 const hours = () => Array.from({length: sess.duration_days * 2 + 1}, (_, i) => i * 12);
@@ -65,10 +70,11 @@ const get = (d, h) => rows.find(r => r.dose === d && r.hour_mark === h);
 const r2 = (v, n = 2) => v == null ? null : Math.round(v * 10 ** n) / 10 ** n;
 const fmt = v => v == null ? "-" : v.toLocaleString("id-ID");
 const toast = m => { const t = $("toast"); t.textContent = m; t.classList.remove("hidden"); setTimeout(() => t.classList.add("hidden"), 2800); };
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const toLocal = iso => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 
 // ====== TAB ======
-const TABS = [["dash", "Dashboard"], ["matrix", "Tabel Monitoring"], ["chart", "Grafik"], ["entry", "Form Input Lapangan"], ["ret", "Tabel Retensi"], ["ct", "Perhitungan CT Product"]];
+const TABS = [["dash", "Dashboard"], ["matrix", "Tabel Monitoring"], ["chart", "Grafik"], ["entry", "Form Input Lapangan"], ["ret", "Tabel Retensi"], ["audit", "Jejak Koreksi"], ["ct", "Perhitungan CT Product"]];
 $("tabs").innerHTML = TABS.map(([k, l]) => `<button id="tb-${k}" onclick="tab('${k}')" class="px-4 py-2 border-b-2 whitespace-nowrap">${l}</button>`).join("");
 function tab(k) {
   document.querySelectorAll(".tab").forEach(e => e.classList.add("hidden"));
@@ -76,6 +82,7 @@ function tab(k) {
   TABS.forEach(([x]) => $("tb-" + x).className = "px-4 py-2 border-b-2 whitespace-nowrap " + (x === k ? "border-emerald-600 text-emerald-700 font-semibold" : "border-transparent text-slate-500"));
   if (k === "chart" && sess) renderChart();
   if (k === "dash" && sess) renderDash();
+  if (k === "audit" && sess) renderAudit();
 }
 
 // ====== SESI ======
@@ -86,22 +93,64 @@ function sbReady() {
 const errMsg = e => /Failed to fetch/i.test(e.message)
   ? "Gagal terhubung ke Supabase. Periksa SB_URL/SB_KEY, internet, status proyek (tidak paused), atau matikan ad-blocker."
   : "Gagal: " + e.message;
+// ====== OFFLINE: antrean & cache di perangkat ======
+const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+const isNetErr = e => !navigator.onLine || /Failed to fetch|NetworkError|Load failed/i.test(e?.message || "");
+const getQueue = () => LS.get("fumi_queue", []);
+const sameKey = (a, b) => a.session_id === b.session_id && a.dose === b.dose && a.hour_mark === b.hour_mark;
+function updateNet() {
+  const q = getQueue().length, on = navigator.onLine;
+  $("netBadge").innerHTML = `<span class="inline-block w-2 h-2 rounded-full ${on ? "bg-emerald-400" : "bg-red-400"}"></span> ${on ? "Online" : "Offline"}`;
+  const b = $("btnSync"); b.classList.toggle("hidden", !q); b.textContent = `⏳ ${q} data belum terkirim — Kirim`;
+}
+function enqueue(rec) { LS.set("fumi_queue", [...getQueue().filter(x => !sameKey(x, rec)), rec]); updateNet(); }
+function overlayQueue() { // data antrean ditampilkan di atas data server
+  getQueue().filter(q => q.session_id === sess.id).forEach(q => {
+    const x = { ...q, _pending: true }, i = rows.findIndex(r => sameKey(r, q));
+    if (i >= 0) rows[i] = x; else rows.push(x);
+  });
+}
+let syncing = false;
+async function syncQueue(manual) {
+  if (syncing || !navigator.onLine || !sbReady()) return;
+  const q = getQueue(); if (!q.length) return;
+  syncing = true; let ok = 0;
+  for (const rec of q) {
+    const { error } = await sb.from("dose_readings").upsert(rec, { onConflict: "session_id,dose,hour_mark" });
+    if (error && isNetErr(error)) break;
+    if (error) { toast(`Data dosis ${rec.dose} jam ${rec.hour_mark} ditolak server: ${error.message}. Input ulang data ini.`); LS.set("fumi_failed", [...LS.get("fumi_failed", []), { rec, msg: error.message }]); }
+    else ok++;
+    LS.set("fumi_queue", getQueue().filter(x => !(sameKey(x, rec) && x.updated_at === rec.updated_at)));
+  }
+  syncing = false; updateNet();
+  if (ok) { toast(`${ok} data offline terkirim`); if (sess?.id) { await loadRows(true); DOSES.forEach(refreshCard); } }
+}
+window.addEventListener("online", () => { updateNet(); syncQueue(); });
+window.addEventListener("offline", updateNet);
+setInterval(() => syncQueue(), 30000);
+
 async function loadSessions(selectId) {
   if (!sbReady()) return;
-  const { data, error } = await sb.from("sessions").select("*").order("created_at", { ascending: false });
-  if (error) return toast(errMsg(error));
+  const cache = LS.get("fumi_cache", { sessions: [], rows: {} });
+  let data; const res = await sb.from("sessions").select("*").order("created_at", { ascending: false });
+  if (res.error) {
+    if (!isNetErr(res.error) || !cache.sessions.length) return toast(errMsg(res.error));
+    data = cache.sessions; toast("Mode offline: memakai data tersimpan di perangkat");
+  } else { data = res.data; cache.sessions = data; LS.set("fumi_cache", cache); }
   $("sessSel").innerHTML = data.map(s => `<option value="${s.id}">${s.start_date} · ${s.duration_days} hari · ${s.title.slice(0, 24)}</option>`).join("");
   if (!data.length) { sess = null; rows = []; renderAll(); return; }
-  const pick = data.find(s => s.id === selectId) || data[0];
-  $("sessSel").value = pick.id; sess = pick; await loadRows();
+  const pick = data.find(s => s.id === selectId) || data.find(s => s.id === cache.active) || data[0];
+  $("sessSel").value = pick.id; sess = pick; curHour = null; await loadRows();
 }
 $("sessSel").onchange = async e => {
-  $("srcBanner").classList.add("hidden");
-  const { data } = await sb.from("sessions").select("*").eq("id", e.target.value).single();
-  sess = data; await loadRows();
+  $("srcBanner").classList.add("hidden"); curHour = null;
+  const { data, error } = await sb.from("sessions").select("*").eq("id", e.target.value).single();
+  sess = error ? LS.get("fumi_cache", { sessions: [] }).sessions.find(s => s.id === e.target.value) : data;
+  if (sess) await loadRows();
 };
 async function newSession() {
   if (!sbReady()) return;
+  if (!navigator.onLine) return toast("Membuat sesi baru membutuhkan koneksi internet");
   if ($("btnNew").disabled) return toast("Selesaikan dulu pengamatan jam tertinggi di sesi aktif");
   if (!$("mDate").value) return toast("Pilih tanggal mulai dulu");
   const { data, error } = await sb.from("sessions").insert({
@@ -111,10 +160,14 @@ async function newSession() {
   if (error) return toast(errMsg(error));
   toast("Sesi dibuat"); loadSessions(data.id);
 }
-async function loadRows() {
+async function loadRows(keepForm) {
   const { data, error } = await sb.from("dose_readings").select("*").eq("session_id", sess.id);
-  if (error) return toast("Gagal memuat data: " + error.message);
-  rows = data; renderAll();
+  const c = LS.get("fumi_cache", { sessions: [], rows: {} });
+  if (error) {
+    if (!isNetErr(error) || !c.rows[sess.id]) return toast("Gagal memuat data: " + error.message);
+    rows = c.rows[sess.id]; toast("Mode offline: data dari perangkat");
+  } else { rows = data; c.rows[sess.id] = data; c.active = sess.id; LS.set("fumi_cache", c); }
+  overlayQueue(); renderAll({ keepForm });
 }
 
 // ====== PERHITUNGAN ======
@@ -145,11 +198,13 @@ function updateLock() {
   b.disabled = locked; b.classList.toggle("opacity-50", locked); b.classList.toggle("cursor-not-allowed", locked);
   m.textContent = msg; m.classList.toggle("hidden", !locked);
 }
-function renderAll() {
+const defaultHour = () => rows.length ? Math.max(...rows.map(r => r.hour_mark)) : 0;
+function renderAll(opt = {}) {
   updateLock();
   if (!sess) { ["matrix", "ct", "ret", "dash"].forEach(k => $("tab-" + k).innerHTML = '<p class="p-6 text-slate-500">Belum ada sesi. Buat sesi baru di atas.</p>'); $("doseCards").innerHTML = ""; return; }
-  $("hSel").innerHTML = hours().map(h => `<option value="${h}">${h === 0 ? "T0" : h + " jam"}</option>`).join("");
-  renderMatrix(); renderForm(); renderCT(); renderChart(); renderRet(); renderDash(); tab(document.querySelector(".tab:not(.hidden)")?.id.replace("tab-", "") || "dash");
+  const H = hours(); if (curHour == null || !H.includes(curHour)) curHour = defaultHour();
+  $("hSel").innerHTML = H.map(h => `<option value="${h}" ${h === curHour ? "selected" : ""}>${h === 0 ? "T0" : h + " jam"}</option>`).join("");
+  renderMatrix(); if (!opt.keepForm) renderForm(); renderCT(); renderChart(); renderRet(); renderDash(); tab(document.querySelector(".tab:not(.hidden)")?.id.replace("tab-", "") || "dash");
 }
 
 function renderMatrix() {
@@ -173,40 +228,126 @@ function renderMatrix() {
   $("tab-matrix").innerHTML = h + `</tbody></table><p class="p-3 text-[11px] text-slate-500">Tabel hanya-baca. Sel tebal hijau = satuan yang diinput. Input ppm dicatat apa adanya (tidak diubah ke gr/m³); input gr/m³ otomatis diubah ke ppm (× ${K}).</p>`;
 }
 
-function renderForm() {
-  const h = +$("hSel").value;
-  $("doseCards").innerHTML = DOSES.map(d => {
-    const r = get(d, h) || {};
-    const unit = r.input_unit || "ppm";
-    const inp = (id, label, v, step = "any") => `<label class="text-xs">${label}<input id="${id}-${d}" type="number" step="${step}" min="0" value="${v ?? ""}" class="w-full border rounded p-1.5"></label>`;
-    return `<div class="bg-white rounded-xl border p-4 space-y-3" style="border-top:4px solid ${COLORS[d]}">
-      <b>Dosis ${d} gr/m³</b>
-      <label class="text-xs block">Jam monitoring<input id="at-${d}" type="datetime-local" value="${r.measured_at ? toLocal(r.measured_at) : ""}" class="w-full border rounded p-1.5"></label>
-      <label class="text-xs block">Satuan pencatatan<select id="un-${d}" class="w-full border rounded p-1.5"><option value="ppm" ${unit === "ppm" ? "selected" : ""}>ppm</option><option value="gr_m3" ${unit === "gr_m3" ? "selected" : ""}>gr/m³</option></select></label>
-      <div class="grid grid-cols-3 gap-2">${POS.map(p => inp(p, p[0].toUpperCase() + p.slice(1), r[`${p}_${unit === "ppm" ? "ppm" : "gr"}`])).join("")}</div>
-      <div class="grid grid-cols-2 gap-2">${inp("ti", "Suhu dalam °C", r.temp_in)}${inp("to", "Suhu luar °C", r.temp_out)}${inp("ri", "RH dalam %", r.rh_in)}${inp("ro", "RH luar %", r.rh_out)}</div>
-      <button onclick="saveDose(${d})" class="w-full bg-emerald-600 text-white rounded p-2 font-semibold">Simpan Dosis ${d}</button></div>`;
-  }).join("");
+const VKEYS = ["atas_ppm", "atas_gr", "tengah_ppm", "tengah_gr", "bawah_ppm", "bawah_gr", "temp_in", "temp_out", "rh_in", "rh_out"];
+function cardHtml(d) {
+  const h = curHour, old = get(d, h), r = old || {}, unit = r.input_unit || "ppm";
+  const inp = (id, label, v) => `<label class="text-xs">${label}<input id="${id}-${d}" type="number" inputmode="decimal" step="any" min="0" value="${v ?? ""}" class="w-full border rounded p-1.5"></label>`;
+  const tag = r._pending ? '<span class="text-[11px] text-amber-700">⏳ di perangkat, menunggu kirim</span>' : old ? '<span class="text-[11px] text-emerald-700">✔ sudah tersimpan</span>' : "";
+  return `<div id="card-${d}" class="bg-white rounded-xl border p-4 space-y-3" style="border-top:4px solid ${COLORS[d]}">
+    <div class="flex justify-between"><b>Dosis ${d} gr/m³</b>${tag}</div>
+    <label class="text-xs block">Jam monitoring<input id="at-${d}" type="datetime-local" value="${r.measured_at ? toLocal(r.measured_at) : ""}" class="w-full border rounded p-1.5"></label>
+    <label class="text-xs block">Satuan pencatatan<select id="un-${d}" onchange="unitChanged(${d})" class="w-full border rounded p-1.5"><option value="ppm" ${unit === "ppm" ? "selected" : ""}>ppm</option><option value="gr_m3" ${unit === "gr_m3" ? "selected" : ""}>gr/m³</option></select></label>
+    <div class="grid grid-cols-3 gap-2">${POS.map(p => inp(p, p[0].toUpperCase() + p.slice(1), r[`${p}_${unit === "ppm" ? "ppm" : "gr"}`])).join("")}</div>
+    <div class="grid grid-cols-2 gap-2">${inp("ti", "Suhu dalam °C", r.temp_in)}${inp("to", "Suhu luar °C", r.temp_out)}${inp("ri", "RH dalam %", r.rh_in)}${inp("ro", "RH luar %", r.rh_out)}</div>
+    ${old ? `<label class="text-xs block">Alasan koreksi (wajib bila mengubah data)<input id="why-${d}" class="w-full border rounded p-1.5" placeholder="mis. salah ketik angka posisi atas"></label>` : ""}
+    <div id="err-${d}" class="hidden text-xs text-red-700 bg-red-50 border border-red-200 rounded p-2"></div>
+    <button onclick="saveDose(${d})" class="w-full bg-emerald-600 text-white rounded p-2 font-semibold">${old ? "Simpan Koreksi" : "Simpan"} Dosis ${d}</button></div>`;
+}
+function renderForm() { $("doseCards").innerHTML = DOSES.map(d => cardHtml(d)).join(""); }
+function refreshCard(d) { const e = $("card-" + d); if (e) e.outerHTML = cardHtml(d); }
+function unitChanged(d) { // ganti satuan: isi ulang dari data tersimpan (satuan yang sama) atau kosongkan, agar angka tidak tertukar satuan
+  const u = $("un-" + d).value, r = get(d, curHour) || {};
+  POS.forEach(p => { $(`${p}-${d}`).value = r[`${p}_${u === "ppm" ? "ppm" : "gr"}`] ?? ""; });
+}
+
+function validate(d, h, rec, unit, vals) {
+  const E = [], W = [], H = hours(), i = H.indexOf(h);
+  const at = new Date(rec.measured_at).getTime();
+  if (isNaN(at)) E.push("Jam monitoring tidak valid");
+  else {
+    if (at > Date.now() + 5 * 60000) E.push("Jam monitoring berada di masa depan");
+    if (sess.start_date && at < new Date(sess.start_date + "T00:00:00").getTime()) E.push("Jam monitoring lebih awal dari tanggal mulai sesi");
+    const prev = H.slice(0, i).reverse().map(x => get(d, x)).find(Boolean), next = H.slice(i + 1).map(x => get(d, x)).find(Boolean);
+    if (prev?.measured_at && at <= new Date(prev.measured_at).getTime()) E.push(`Jam monitoring harus setelah jam ke-${prev.hour_mark} (${new Date(prev.measured_at).toLocaleString("id-ID")})`);
+    if (next?.measured_at && at >= new Date(next.measured_at).getTime()) E.push(`Jam monitoring harus sebelum jam ke-${next.hour_mark}`);
+    const t0 = get(d, 0);
+    if (h > 0 && t0?.measured_at) { const df = Math.abs(at - (new Date(t0.measured_at).getTime() + h * 3600000)) / 3600000; if (df > 3) W.push(`Jam monitoring menyimpang ${df.toFixed(1)} jam dari jadwal (T0 + ${h} jam)`); }
+    if (i > 0 && !get(d, H[i - 1])) W.push(`Pengamatan jam ke-${H[i - 1]} untuk dosis ini belum diinput`);
+  }
+  const lim = unit === "ppm" ? d * K : d, uL = unit === "ppm" ? "ppm" : "gr/m³";
+  vals.forEach(([p, v]) => {
+    if (isNaN(v) || v < 0) E.push(`Nilai posisi ${p} kosong/tidak valid`);
+    else if (v > lim * 2) E.push(`Posisi ${p}: ${v} ${uL} terlalu besar untuk dosis ${d} gr/m³ (maks. wajar ${r2(lim * 2, 1)} ${uL}). Cek satuan atau salah ketik.`);
+    else if (v > lim * 1.2) W.push(`Posisi ${p}: ${v} ${uL} melebihi 120% dosis teoritis`);
+    else if (unit === "ppm" && h > 0 && v > 0 && v < 10) W.push(`Posisi ${p}: ${v} ppm sangat kecil — seharusnya gr/m³?`);
+  });
+  const ok = vals.map(x => x[1]).filter(v => !isNaN(v) && v >= 0);
+  if (ok.length === 3) {
+    const mean = ok.reduce((a, b) => a + b) / 3, ppm = unit === "ppm" ? mean : mean * K;
+    if (h >= 24 && mean > 0 && (Math.max(...ok) - Math.min(...ok)) / mean > 0.5) W.push("Selisih antar posisi lebih dari 50% rerata");
+    const pa = avg(d, h - 12, "ppm");
+    if (pa && h >= 36) { const c = (ppm - pa) / pa; if (c < -0.15) W.push(`Rerata turun ${Math.round(-c * 100)}% dari jam ke-${h - 12}`); if (c > 0.15) W.push(`Rerata naik ${Math.round(c * 100)}% dari jam ke-${h - 12}`); }
+  }
+  const rng = (v, lo, hi, n, wl, wh) => { if (v == null) return; if (v < lo || v > hi) E.push(`${n} ${v} di luar batas (${lo}–${hi})`); else if (v < wl || v > wh) W.push(`${n} ${v} tidak lazim (biasanya ${wl}–${wh})`); };
+  rng(rec.temp_in, 0, 60, "Suhu dalam", 18, 38); rng(rec.temp_out, 0, 60, "Suhu luar", 18, 38);
+  rng(rec.rh_in, 0, 100, "RH dalam", 30, 100); rng(rec.rh_out, 0, 100, "RH luar", 30, 100);
+  if (rec.temp_in != null && rec.temp_out != null && Math.abs(rec.temp_in - rec.temp_out) > 10) W.push("Beda suhu dalam–luar lebih dari 10 °C");
+  if ([rec.temp_in, rec.temp_out, rec.rh_in, rec.rh_out].some(v => v == null)) W.push("Suhu/RH belum lengkap");
+  return { E, W };
+}
+
+async function persist(rec) {
+  if (navigator.onLine && sbReady()) {
+    try {
+      const { error } = await sb.from("dose_readings").upsert(rec, { onConflict: "session_id,dose,hour_mark" });
+      if (!error) return { status: "ok" };
+      if (!isNetErr(error)) return { status: "error", msg: error.message };
+    } catch (e) { /* jaringan putus → antrean */ }
+  }
+  enqueue(rec); return { status: "queued" };
 }
 
 async function saveDose(d) {
   if (!sess.id) return toast("Data dari file hanya untuk tampilan. Pilih sesi Supabase untuk input.");
-  const h = +$("hSel").value, unit = $("un-" + d).value, at = $("at-" + d).value;
-  if (!at) return toast("Isi jam monitoring");
+  const h = curHour, unit = $("un-" + d).value, at = $("at-" + d).value, box = $("err-" + d);
+  const showErr = L => { box.innerHTML = L.map(x => "• " + esc(x)).join("<br>"); box.classList.toggle("hidden", !L.length); };
+  const operator = $("operator").value.trim(), pre = [];
+  if (!operator) pre.push("Isi Nama petugas (di bagian atas form)");
+  if (!at) pre.push("Isi jam monitoring");
+  if (pre.length) return showErr(pre);
+  const vals = POS.map(p => [p, parseFloat($(`${p}-${d}`).value)]);
   const rec = { session_id: sess.id, dose: d, hour_mark: h, input_unit: unit, measured_at: new Date(at).toISOString() };
-  for (const p of POS) {
-    const v = parseFloat($(`${p}-${d}`).value);
-    if (isNaN(v) || v < 0) return toast(`Nilai posisi ${p} tidak valid`);
+  vals.forEach(([p, v]) => {
+    if (isNaN(v)) { rec[`${p}_ppm`] = null; rec[`${p}_gr`] = null; return; }
     if (unit === "ppm") { rec[`${p}_ppm`] = r2(v); rec[`${p}_gr`] = null; }   // ppm tidak dikonversi ke gr/m3
     else { rec[`${p}_gr`] = r2(v, 4); rec[`${p}_ppm`] = r2(v * K); }           // gr/m3 wajib dikonversi ke ppm (x 719)
-  }
+  });
   for (const [k, id] of [["temp_in", "ti"], ["temp_out", "to"], ["rh_in", "ri"], ["rh_out", "ro"]]) {
     const v = $(`${id}-${d}`).value; rec[k] = v === "" ? null : +v;
   }
-  rec.updated_at = new Date().toISOString();
-  const { error } = await sb.from("dose_readings").upsert(rec, { onConflict: "session_id,dose,hour_mark" });
-  if (error) return toast("Gagal simpan: " + error.message);
-  toast(`Dosis ${d} (${h === 0 ? "T0" : h + " jam"}) tersimpan`); await loadRows();
+  const { E, W } = validate(d, h, rec, unit, vals);
+  if (E.length) return showErr(E);
+  showErr([]);
+  const old = get(d, h); let reason = "";
+  if (old) {
+    const same = VKEYS.every(k => (old[k] ?? null) === (rec[k] ?? null)) && old.input_unit === rec.input_unit && new Date(old.measured_at).getTime() === new Date(rec.measured_at).getTime();
+    if (same) return toast("Tidak ada perubahan untuk disimpan");
+    reason = ($("why-" + d)?.value || "").trim();
+    if (reason.length < 5) return showErr(["Isi alasan koreksi (minimal 5 karakter)"]);
+  }
+  if (W.length && !confirm("Periksa kembali:\n\n• " + W.join("\n• ") + "\n\nTetap simpan?")) return;
+  rec.last_editor = operator; rec.last_reason = reason || null; rec.updated_at = new Date().toISOString();
+  const out = await persist(rec), lb = h === 0 ? "T0" : h + " jam";
+  if (out.status === "error") return showErr(["Gagal simpan: " + out.msg]);
+  if (out.status === "ok") { toast(`Dosis ${d} (${lb}) tersimpan`); await loadRows(true); }
+  else { toast(`Dosis ${d} (${lb}) disimpan di perangkat, dikirim otomatis saat online`); overlayQueue(); renderAll({ keepForm: true }); }
+  refreshCard(d);   // titik pengamatan tetap; kartu dosis lain tidak ikut dikosongkan
+}
+
+// ====== JEJAK KOREKSI ======
+async function renderAudit() {
+  const el = $("tab-audit");
+  if (!sess?.id) { el.innerHTML = '<p class="p-6 text-slate-500">Jejak koreksi tersedia untuk sesi Supabase.</p>'; return; }
+  if (!navigator.onLine) { el.innerHTML = '<p class="p-6 text-slate-500">Jejak koreksi membutuhkan koneksi internet.</p>'; return; }
+  el.innerHTML = '<p class="p-6 text-slate-500">Memuat…</p>';
+  const { data, error } = await sb.from("reading_audit").select("*").eq("session_id", sess.id).order("changed_at", { ascending: false }).limit(300);
+  if (error) { el.innerHTML = `<p class="p-6 text-red-700">Gagal memuat: ${esc(error.message)} (sudah menjalankan schema_update.sql?)</p>`; return; }
+  const LBL = { measured_at: "jam", input_unit: "satuan", atas_ppm: "atas ppm", tengah_ppm: "tengah ppm", bawah_ppm: "bawah ppm", atas_gr: "atas gr/m³", tengah_gr: "tengah gr/m³", bawah_gr: "bawah gr/m³", temp_in: "suhu dalam", temp_out: "suhu luar", rh_in: "RH dalam", rh_out: "RH luar" };
+  const val = (k, v) => v == null ? "kosong" : k === "measured_at" ? new Date(v).toLocaleString("id-ID") : v;
+  const diff = a => a.action === "insert" ? "Data baru" : Object.keys(LBL).filter(k => (a.old_row?.[k] ?? null) !== (a.new_row?.[k] ?? null)).map(k => `${LBL[k]}: ${val(k, a.old_row?.[k])} → ${val(k, a.new_row?.[k])}`).join("; ") || "-";
+  el.innerHTML = `<div class="flex justify-between items-center mb-2"><b>Jejak Koreksi (riwayat perubahan, tidak dapat diubah)</b><button onclick="renderAudit()" class="text-xs border rounded px-3 py-1">Muat ulang</button></div>
+  <table class="w-full text-xs border-collapse"><thead class="bg-slate-100"><tr>${["Waktu", "Dosis", "Jam", "Aksi", "Petugas", "Alasan", "Perubahan"].map(t => `<th class="border p-2">${t}</th>`).join("")}</tr></thead><tbody>
+  ${data.length ? data.map(a => `<tr class="${a.action === "update" ? "bg-amber-50" : ""}"><td class="border p-2 whitespace-nowrap">${new Date(a.changed_at).toLocaleString("id-ID")}</td><td class="border p-2 text-center">${a.dose}</td><td class="border p-2 text-center">${a.hour_mark}</td><td class="border p-2">${a.action === "insert" ? "Input baru" : "Koreksi"}</td><td class="border p-2">${esc(a.editor)}</td><td class="border p-2">${esc(a.reason)}</td><td class="border p-2">${esc(diff(a))}</td></tr>`).join("") : '<tr><td colspan="7" class="p-4 text-center text-slate-400">Belum ada riwayat.</td></tr>'}</tbody></table>`;
 }
 
 function renderCT() {
@@ -248,8 +389,8 @@ function exportXlsx() {
   XLSX.writeFile(wb, `Monitoring_Fosfin_${sess.start_date}.xlsx`);
 }
 
-// ====== RETENSI (acuan dari 6 ulangan uji retensi, dosis 2 gr/m³: rerata − 1 SD, dibulatkan ke bawah) ======
-const REF = { 12: 80, 24: 97, 36: 95, 48: 92, 60: 91, 72: 87, 84: 83, 96: 78, 108: 73, 120: 73, 132: 69, 144: 69, 156: 63, 168: 62 };
+// ====== RETENSI (acuan dari 6 ulangan uji retensi, dosis 2 gr/m³: rerata − 1 SD, dibulatkan ke bilangan bulat terdekat) ======
+const REF = { 12: 80, 24: 97, 36: 95, 48: 92, 60: 91, 72: 87, 84: 83, 96: 78, 108: 73, 120: 73, 132: 70, 144: 69, 156: 63, 168: 62 };
 let retDose = 2, visD = [...DOSES], retChart = null;
 const badge = st => ({
   aman: '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">Aman</span>',
@@ -278,7 +419,7 @@ function renderRet() {
   <div class="bg-white rounded-xl border p-4 text-xs space-y-1.5"><b class="text-sm">Kesimpulan Uji Retensi (6 ulangan, dosis 2 gr/m³)</b>
   <p>• Konsentrasi puncak tercapai pada jam 24–48 (rerata 1.374 ppm; rentang 1.003–1.777 ppm).</p>
   <p>• Rerata retensi: T0 ≈ 48%, 12 j ≈ 87%, 24 j ≈ 99%, 48 j ≈ 96%, 72 j ≈ 90%, 96 j ≈ 82%, 120 j ≈ 76%, 144 j ≈ 73%, 168 j ≈ 67% (SD 4,8; rentang 60,6–72,1%). Gas hilang ± 33% selama 7 hari.</p>
-  <p>• Acuan minimum = rerata − 1 SD (dibulatkan ke bawah): 12 j 80%, 24 j 97%, 36 j 95%, 48 j 92%, 60 j 91%, 72 j 87%, 84 j 83%, 96 j 78%, 108–120 j 73%, 132–144 j 69%, 156 j 63%, 168 j 62%.</p>
+  <p>• Acuan minimum = rerata − 1 SD (dibulatkan ke bilangan bulat terdekat): 12 j 80%, 24 j 97%, 36 j 95%, 48 j 92%, 60 j 91%, 72 j 87%, 84 j 83%, 96 j 78%, 108–120 j 73%, 132 j 70%, 144 j 69%, 156 j 63%, 168 j 62%.</p>
   <p class="text-amber-700">• Catatan data: jam 156 pada Ulangan 2 dan 6 turun tajam (56% dan 47%) lalu pulih di jam 168, kemungkinan salah ukur, sehingga tidak dipakai untuk acuan jam 156. Suhu luar 290 °C (Ulangan 3 &amp; 4) dan 39,7 °C (Ulangan 2 &amp; 6) tampak salah input; data suhu/RH Ulangan 2 = 6 dan 3 = 4 identik. Seluruh ulangan hanya dosis 2 gr/m³, jadi acuan yang sama dipakai untuk dosis 3 dan 4 (asumsi, karena retensi berupa rasio).</p></div>`;
 }
 function toggleD(d, on) { visD = on ? [...new Set([...visD, d])] : visD.filter(x => x !== d); renderDash(); }
@@ -359,13 +500,15 @@ function parseWorkbook(buf, name) {
     }
   });
   sess = { id: null, title: String(a[0]?.[0] || "MONITORING KONSENTRASI GAS FUMIGASI"), subtitle: String(a[1]?.[0] || ""), start_date: dm ? dm[1] : "-", duration_days: duration };
-  rows = recs; $("sessSel").selectedIndex = -1;
+  rows = recs; curHour = null; $("sessSel").selectedIndex = -1;
   $("srcBanner").textContent = `Mode tampilan dari file: ${name} (${recs.length} titik data). Input & penyimpanan dinonaktifkan; pilih sesi di dropdown untuk kembali ke Supabase.`;
   $("srcBanner").classList.remove("hidden");
   renderAll(); tab("matrix"); toast("File berhasil dimuat");
 }
 
-tab("dash"); loadSessions();
+$("operator").value = localStorage.getItem("fumi_name") || "";
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+updateNet(); tab("dash"); loadSessions().then(() => syncQueue());
 </script>
 </body>
 </html>
