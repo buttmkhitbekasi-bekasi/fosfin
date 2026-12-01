@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FosfinTrack</title>
+<title>FumiTrack Pro</title>
 <link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#166534">
 <script src="https://cdn.tailwindcss.com/3.4.17"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
@@ -12,8 +12,8 @@
 <body class="bg-slate-50 text-slate-800 text-sm">
 <header class="bg-emerald-800 text-white px-4 py-3 flex flex-wrap gap-3 items-center justify-between">
   <div class="flex items-center gap-3">
-    <img src="logo-barantin.png" alt="Badan Karantina Indonesia" class="h-12 w-auto bg-transparent rounded p-1" onerror="this.style.display='none'">
-    <div><b class="text-lg">FosfinTrack</b><div class="text-xs text-emerald-200">Monitoring Konsentrasi Fosfin · Badan Karantina Indonesia</div></div>
+    <img src="logo-barantin.png" alt="Badan Karantina Indonesia" class="h-12 w-auto bg-white rounded p-1" onerror="this.style.display='none'">
+    <div><b class="text-lg">FumiTrack Pro</b><div class="text-xs text-emerald-200">Monitoring Konsentrasi Fosfin · Badan Karantina Indonesia</div></div>
   </div>
   <div class="flex gap-2 items-center">
     <span id="netBadge" class="text-xs"></span>
@@ -383,26 +383,27 @@ function exportXlsx() {
   const c = [["Jam", ...DOSES.map(d => d + " gr/m3 (ppm)")], ...H.map(x => [x, ...DOSES.map(d => r2(avg(d, x, "ppm")) ?? "")]), ["CT (ppm.jam)", ...DOSES.map(d => r2(ct(d).sum, 1) ?? "")], ["CT (g.jam/m3)", ...DOSES.map(d => r2(ct(d).sum / K, 3) ?? "")]];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(m), "Monitoring");
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(c), "Chart");
-  const rt = [["TABEL RETENSI GAS FOSFIN"], ["Dosis", "Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Acuan (%)", "Keterangan"]];
+  const rt = [["TABEL RETENSI GAS FOSFIN"], ["Dosis", "Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Rata-rata retensi (%)", "Keterangan"]];
   DOSES.forEach(d => retInfo(d).forEach(r => { if (r.a == null) return; const g = get(d, r.h); rt.push([d + " gr/m3", r.h, g.atas_ppm, g.tengah_ppm, g.bawah_ppm, r2(r.a), r2(r.ret, 1), r2(100 - r.ret, 1), r.ref ?? "", stText(r.st)]); }));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rt), "Retensi");
   XLSX.writeFile(wb, `Monitoring_Fosfin_${sess.start_date}.xlsx`);
 }
 
-// ====== RETENSI (acuan dari 6 ulangan uji retensi, dosis 2 gr/m³: rerata − 1 SD, dibulatkan ke bilangan bulat terdekat) ======
-const REF = { 12: 80, 24: 97, 36: 95, 48: 92, 60: 91, 72: 87, 84: 83, 96: 78, 108: 73, 120: 73, 132: 70, 144: 69, 156: 63, 168: 62 };
+// ====== RETENSI (acuan = retensi uji Ulangan 3, dosis 2 gr/m³, Chamber 1, 10 Nov; dinilai mulai jam puncak) ======
+const REF = { 0: 56.8, 12: 93.9, 24: 100, 36: 96.2, 48: 95.7, 60: 93.5, 72: 88.0, 84: 86.3, 96: 83.6, 108: 80.2, 120: 77.4, 132: 73.9, 144: 71.7, 156: 68.8, 168: 65.0 };
 let retDose = 2, visD = [...DOSES], retChart = null;
 const badge = st => ({
   aman: '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">Aman</span>',
-  topup: '<span class="px-2 py-0.5 rounded bg-red-100 text-red-700 font-semibold">⚠ Di bawah rata-rata</span>',
-  awal: '<span class="text-slate-400">Awal (belum dinilai)</span>' }[st] || "-");
-const stText = st => ({ aman: "Aman", topup: "Di bawah rata-rata", awal: "Awal (belum dinilai)" }[st] || "");
-function retInfo(d) { // Retensi = rerata ppm ÷ rerata ppm tertinggi × 100 (sama dengan file uji retensi)
+  topup: '<span class="px-2 py-0.5 rounded bg-red-100 text-red-700 font-semibold">Di bawah rata-rata retensi</span>',
+  awal: '<span class="text-slate-400">Belum dinilai (sebelum puncak)</span>' }[st] || "-");
+const stText = st => ({ aman: "Aman", topup: "Di bawah rata-rata retensi", awal: "Belum dinilai (sebelum puncak)" }[st] || "");
+function retInfo(d) { // Retensi = rerata ppm ÷ rerata ppm tertinggi × 100; status dinilai mulai jam puncak
   const H = hours(), av = H.map(h => avg(d, h, "ppm")), peak = Math.max(0, ...av.filter(x => x != null));
+  const peakH = peak ? H[av.indexOf(peak)] : null;
   return H.map((h, i) => {
     if (av[i] == null || !peak) return { h, a: null };
     const ret = av[i] / peak * 100, ref = REF[h] ?? null;
-    return { h, a: av[i], ret, ref, st: h === 0 ? "awal" : ref == null ? "-" : (Math.round(ret * 10) / 10 >= ref ? "aman" : "topup") };
+    return { h, a: av[i], ret, ref, peakH, st: h < peakH ? "awal" : ref == null ? "-" : (Math.round(ret * 10) / 10 >= ref ? "aman" : "topup") };
   });
 }
 function renderRet() {
@@ -414,12 +415,13 @@ function renderRet() {
     return `<tr class="${r.st === "topup" ? "bg-red-50" : ""}"><td class="border p-2 font-semibold">${r.h}</td>${POS.map(p => td(fmt(g[p + "_ppm"]))).join("")}${td(ok ? fmt(r2(r.a)) : "-", "font-semibold")}${td(ok ? r2(r.ret, 1) : "-")}${td(ok ? r2(100 - r.ret, 1) : "-")}${td(r.ref ?? "-", "text-slate-500")}<td class="border p-2">${ok ? badge(r.st) : "-"}</td></tr>`;
   }).join("");
   $("tab-ret").innerHTML = `<div class="bg-white rounded-xl border p-4 space-y-3 overflow-auto"><div class="flex gap-2 flex-wrap items-center"><b>Tabel Retensi Gas Fosfin</b>${pills}</div>
-  <table class="w-full text-xs border-collapse"><thead class="bg-slate-100"><tr>${["Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Acuan min. (%)", "Keterangan"].map(t => `<th class="border p-2">${t}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>
-  <p class="text-[11px] text-slate-500">Terisi otomatis dari Form Input Lapangan. Retensi = rerata ppm ÷ rerata ppm tertinggi × 100. Retensi di bawah acuan → "Di bawah rata-rata"; sama atau di atas acuan → "Aman". T0 belum dinilai.</p></div>
-  <div class="bg-white rounded-xl border p-4 text-xs space-y-1.5"><b class="text-sm">Kesimpulan Uji Retensi (6 ulangan, dosis 2 gr/m³)</b>
-  <p>• Konsentrasi puncak tercapai pada jam 24–48 (rerata 1.374 ppm; rentang 1.003–1.777 ppm).</p>
-  <p>• Rerata retensi: T0 ≈ 48%, 12 j ≈ 87%, 24 j ≈ 99%, 48 j ≈ 96%, 72 j ≈ 90%, 96 j ≈ 82%, 120 j ≈ 76%, 144 j ≈ 73%, 168 j ≈ 67% (SD 4,8; rentang 60,6–72,1%). Gas hilang ± 33% selama 7 hari.</p>
-  <p>• Acuan minimum = rerata − 1 SD (dibulatkan ke bilangan bulat terdekat): 12 j 80%, 24 j 97%, 36 j 95%, 48 j 92%, 60 j 91%, 72 j 87%, 84 j 83%, 96 j 78%, 108–120 j 73%, 132 j 70%, 144 j 69%, 156 j 63%, 168 j 62%.</p></div>`;
+  <table class="w-full text-xs border-collapse"><thead class="bg-slate-100"><tr>${["Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Rata-rata retensi (%)", "Keterangan"].map(t => `<th class="border p-2">${t}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>
+  <p class="text-[11px] text-slate-500">Terisi otomatis dari Form Input Lapangan. Retensi = rerata ppm ÷ rerata ppm tertinggi × 100. Penilaian dimulai saat pengukuran tertinggi tercapai (jam puncak). Sejak jam puncak: retensi di bawah rata-rata retensi uji pada jam yang sama → "Di bawah rata-rata retensi"; sama atau di atas → "Aman".</p></div>
+  <div class="bg-white rounded-xl border p-4 text-xs space-y-1.5"><b class="text-sm">Kesimpulan Uji Retensi (Ulangan 3, dosis 2 gr/m³, Chamber 1, 10 Nov)</b>
+  <p>• Rerata konsentrasi tertinggi 1.097 ppm dicapai pada jam 24; retensi mulai dihitung dari jam tersebut (100%).</p>
+  <p>• Retensi: jam 36 = 96,2%; 48 = 95,7%; 72 = 88,0%; 96 = 83,6%; 120 = 77,4%; 144 = 71,7%; 168 = 65,0%. Gas berkurang ± 35% selama 7 hari.</p>
+  <p>• Rata-rata retensi uji (kolom di tabel) dipakai sebagai acuan tiap jam: sejak puncak, retensi di bawah nilai itu → "Di bawah rata-rata retensi"; sama atau lebih → "Aman". Sebelum jam puncak belum dinilai.</p>
+  <p>• Asumsi: uji retensi hanya satu ulangan (Ulangan 3, satu chamber, dosis 2 gr/m³), sehingga acuan = nilai ulangan itu sendiri tanpa sebaran. Acuan yang sama dipakai untuk dosis 3 dan 4 karena retensi berupa rasio terhadap puncak.</p></div>`;
 }
 function toggleD(d, on) { visD = on ? [...new Set([...visD, d])] : visD.filter(x => x !== d); renderDash(); }
 function renderDash() {
@@ -429,24 +431,24 @@ function renderDash() {
   const cards = DOSES.map(d => {
     const R = retInfo(d), obs = R.filter(r => r.a != null), last = obs.length ? obs[obs.length - 1] : null;
     const pk = obs.length ? Math.max(...obs.map(r => r.a)) : null, pkh = obs.find(r => r.a === pk)?.h;
-    if (last && last.st === "topup") alerts.push(`Dosis ${d} gr/m³ (jam ${last.h}): retensi ${r2(last.ret, 1)}% &lt; acuan ${last.ref}%`);
+    if (last && last.st === "topup") alerts.push(`Dosis ${d} gr/m³ (jam ${last.h}): retensi ${r2(last.ret, 1)}% &lt; rata-rata retensi ${last.ref}%`);
     return `<div onclick="retDose=${d};renderRet();tab('ret')" class="cursor-pointer hover:shadow-md transition bg-white rounded-xl border p-4 space-y-2" style="border-top:4px solid ${COLORS[d]}">
       <div class="flex justify-between"><b>${d} gr/m³</b><span class="text-xs text-slate-500">${obs.length}/${H.length} titik</span></div>
       <div class="h-1.5 bg-slate-100 rounded"><div class="h-1.5 rounded" style="width:${obs.length / H.length * 100}%;background:${COLORS[d]}"></div></div>
       <div class="grid grid-cols-3 gap-2 text-center text-xs">
         <div><div class="text-slate-500">Puncak</div><b>${pk == null ? "-" : fmt(r2(pk, 0))} ppm</b><div class="text-[10px] text-slate-400">${pkh == null ? "" : "jam " + pkh}</div></div>
         <div><div class="text-slate-500">Rerata terakhir</div><b>${last ? fmt(r2(last.a, 0)) : "-"} ppm</b><div class="text-[10px] text-slate-400">${last ? "jam " + last.h : ""}</div></div>
-        <div><div class="text-slate-500">Retensi</div><b>${last ? r2(last.ret, 1) + "%" : "-"}</b><div class="text-[10px] text-slate-400">${last && last.ref ? "acuan " + last.ref + "%" : ""}</div></div></div>
+        <div><div class="text-slate-500">Retensi</div><b>${last ? r2(last.ret, 1) + "%" : "-"}</b><div class="text-[10px] text-slate-400">${last && last.ref ? "rata-rata uji " + last.ref + "%" : ""}</div></div></div>
       <div>${last ? badge(last.st) : '<span class="text-slate-400 text-xs">Belum ada data</span>'}</div></div>`;
   }).join("");
   const chips = DOSES.map(d => `<label class="flex items-center gap-1 text-xs"><input type="checkbox" ${visD.includes(d) ? "checked" : ""} onchange="toggleD(${d},this.checked)"><span class="w-2.5 h-2.5 rounded-full" style="background:${COLORS[d]}"></span>${d} gr/m³</label>`).join("");
   $("tab-dash").innerHTML = `<div class="bg-white rounded-xl border p-4"><b>${sess.title}</b><div class="text-xs text-slate-500">${sess.subtitle || ""} · mulai ${sess.start_date} · ${sess.duration_days} hari</div></div>
-    ${alerts.length ? `<div class="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-sm"><b>⚠ Di bawah rata-rata</b><ul class="list-disc ml-5 text-xs">${alerts.map(a => `<li>${a}</li>`).join("")}</ul></div>` : ""}
+    ${alerts.length ? `<div class="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-sm"><b>Di bawah rata-rata retensi</b><ul class="list-disc ml-5 text-xs">${alerts.map(a => `<li>${a}</li>`).join("")}</ul></div>` : ""}
     <div class="grid md:grid-cols-3 gap-3">${cards}</div>
-    <div class="bg-white rounded-xl border p-4"><div class="flex flex-wrap gap-4 items-center mb-2"><b class="text-sm">Retensi vs Acuan Minimum</b>${chips}</div><div class="h-[360px]"><canvas id="cvRet"></canvas></div></div>`;
+    <div class="bg-white rounded-xl border p-4"><div class="flex flex-wrap gap-4 items-center mb-2"><b class="text-sm">Retensi vs Rata-rata Retensi Uji</b>${chips}</div><div class="h-[360px]"><canvas id="cvRet"></canvas></div></div>`;
   retChart = new Chart($("cvRet"), { type: "line", data: { labels: H.map(h => h + " j"), datasets: [
     ...visD.map(d => ({ label: d + " gr/m³", data: retInfo(d).map(r => r.a == null ? null : r2(r.ret, 1)), borderColor: COLORS[d], tension: .3, spanGaps: true })),
-    { label: "Acuan minimum", data: H.map(h => REF[h] ?? null), borderColor: "#dc2626", borderDash: [6, 4], pointRadius: 0, spanGaps: true }] },
+    { label: "Rata-rata retensi uji", data: H.map(h => REF[h] ?? null), borderColor: "#dc2626", borderDash: [6, 4], pointRadius: 0, spanGaps: true }] },
     options: { responsive: true, maintainAspectRatio: false, scales: { y: { min: 0, max: 105, title: { display: true, text: "Retensi (%)" } }, x: { title: { display: true, text: "Waktu paparan" } } } } });
 }
 
