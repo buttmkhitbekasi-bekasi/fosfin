@@ -1,6 +1,6 @@
 // ====== KONFIGURASI SUPABASE ======
-const SB_URL = "https://YOUR-PROJECT.supabase.co";
-const SB_KEY = "YOUR-ANON-KEY";
+const SB_URL = "https://fuwnknjhgbbpdooiqsyv.supabase.co";
+const SB_KEY = "sb_publishable_hHUuVoFgBmQuSSuub0ZQlg_gsnL2kPE";
 const sb = supabase.createClient(SB_URL, SB_KEY);
 
 const DOSES = [2, 3, 4], POS = ["atas", "tengah", "bawah"], K = 719;
