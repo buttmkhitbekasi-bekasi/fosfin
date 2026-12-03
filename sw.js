@@ -1,5 +1,5 @@
-const CACHE = "fumitrack-v2";
-const JS = ["js/config.js", "js/tabs.js", "js/store.js", "js/calc.js", "js/render.js", "js/entry.js", "js/audit.js", "js/ct.js", "js/retention.js", "js/leak.js", "js/io.js", "js/main.js"];
+const CACHE = "fumitrack-v4";
+const JS = ["js/config.js", "js/tabs.js", "js/store.js", "js/calc.js", "js/room.js", "js/render.js", "js/entry.js", "js/audit.js", "js/ct.js", "js/retention.js", "js/leak.js", "js/io.js", "js/main.js"];
 const CDN = ["https://cdn.tailwindcss.com/3.4.17", "https://cdn.jsdelivr.net/npm/chart.js@4.4.1",
   "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4", "https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"];
 self.addEventListener("install", e => e.waitUntil(

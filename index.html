@@ -12,7 +12,7 @@
 <body class="bg-slate-50 text-slate-800 text-sm">
 <header class="bg-emerald-800 text-white px-4 py-3 flex flex-wrap gap-3 items-center justify-between">
   <div class="flex items-center gap-3">
-    <img src="logo-barantin.png" alt="Badan Karantina Indonesia" class="h-12 w-auto bg-transparent rounded p-1" onerror="this.style.display='none'">
+    <img src="logo-barantin.png" alt="Badan Karantina Indonesia" class="h-12 w-auto bg-white rounded p-1" onerror="this.style.display='none'">
     <div><b class="text-lg">FumiTrack Pro</b><div class="text-xs text-emerald-200">Monitoring Konsentrasi Fosfin · Badan Karantina Indonesia</div></div>
   </div>
   <div class="flex gap-2 items-center">
@@ -30,7 +30,15 @@
     <label>Tanggal mulai<input id="mDate" type="date" class="w-full border rounded p-2"></label>
     <label>Durasi paparan<select id="mDur" class="w-full border rounded p-2"><option value="3">3 hari (72 j)</option><option value="5">5 hari (120 j)</option><option value="7" selected>7 hari (168 j)</option></select></label>
     <button id="btnNew" onclick="newSession()" class="bg-emerald-600 text-white rounded p-2 font-semibold">Buat Sesi Baru</button>
-    <label class="sm:col-span-5">Perlakuan / uji terap<input id="mSub" class="w-full border rounded p-2" placeholder="mis. Uji terap fosfin pada tembakau"></label>
+    <label>Interval pencatatan<select id="mInt" onchange="if(this.value==='24')$('mDur').value='3'" class="w-full border rounded p-2"><option value="12">Tiap 12 jam</option><option value="24">Tiap 24 jam (uji lapang)</option></select></label>
+    <label class="sm:col-span-4">Perlakuan / uji terap<input id="mSub" class="w-full border rounded p-2" placeholder="mis. Uji terap fosfin pada tembakau"></label>
+  <label>Jenis uji<select id="mJenis" onchange="onJenisChange()" class="w-full border rounded p-2"><option value="terap">Uji Terap</option><option value="lapang">Uji Lapang</option></select></label>
+    <label>Panjang (m)<input id="mP" type="number" step="any" min="0" value="1" readonly oninput="updateRoomInfo()" class="w-full border rounded p-2 bg-slate-50"></label>
+    <label>Lebar (m)<input id="mL" type="number" step="any" min="0" value="1" readonly oninput="updateRoomInfo()" class="w-full border rounded p-2 bg-slate-50"></label>
+    <label>Tinggi (m)<input id="mT" type="number" step="any" min="0" value="2" readonly oninput="updateRoomInfo()" class="w-full border rounded p-2 bg-slate-50"></label>
+    <label>Penutup<select id="mTutup" disabled onchange="updateRoomInfo()" class="w-full border rounded p-2"><option value="chamber">Chamber</option><option value="sheet">Sheet tertutup</option></select></label>
+    <label>Volume komoditas (m³)<input id="mKom" type="number" step="any" min="0" value="0" oninput="updateRoomInfo()" class="w-full border rounded p-2"></label>
+    <p id="mInfo" class="sm:col-span-4 text-xs text-slate-600 bg-slate-50 border rounded p-2"></p>
   <p id="lockMsg" class="sm:col-span-5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2 hidden"></p>
   </section>
 
@@ -59,6 +67,7 @@
 <script src="js/tabs.js"></script>
 <script src="js/store.js"></script>
 <script src="js/calc.js"></script>
+<script src="js/room.js"></script>
 <script src="js/render.js"></script>
 <script src="js/entry.js"></script>
 <script src="js/audit.js"></script>

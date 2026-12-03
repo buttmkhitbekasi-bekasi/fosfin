@@ -6,6 +6,7 @@ js/config.js          Supabase, konstanta, helper
 js/tabs.js            navigasi tab
 js/store.js           sesi, data, antrean offline & cache
 js/calc.js            rata-rata, CT product, RUMUS k & PREDIKSI (fungsi murni + leakInfo)
+js/room.js            ruang fumigasi: volume, S/V, kebutuhan gas, status indikatif, form jenis uji
 js/render.js          kunci sesi baru, tabel monitoring
 js/entry.js           form lapangan, validasi, simpan
 js/audit.js           jejak koreksi
@@ -17,6 +18,7 @@ js/main.js            inisialisasi
 sw.js, manifest.webmanifest   mode offline (PWA)
 schema.sql / schema_update.sql  database Supabase
 tests/calc.test.js    uji rumus: node tests/calc.test.js
+tests/room.test.js    uji rumus ruang: node tests/room.test.js
 ```
 
 Rumus:
