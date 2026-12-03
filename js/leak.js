@@ -13,7 +13,7 @@ function leakCard(d, L, endH) {
     <div class="rounded-lg bg-slate-50 p-3 text-center"><div class="text-[11px] text-slate-500">${L.remain ? `Prediksi konsentrasi jam ${endH} (sisa ${L.remain} jam)` : `Konsentrasi aktual jam ${endH}`}</div>
       <div class="text-2xl font-bold">${fmt(r2(L.pred, 0))} ppm</div>
       <div class="text-xs text-slate-500">retensi ${r2(L.predRet, 1)}%${L.refEnd != null ? ` · rata-rata uji ${L.refEnd}%` : ""}</div><div class="mt-1">${L.st ? badge(L.st) : ""}</div></div>
-    <div class="text-[11px] text-slate-500 text-center">Laju kebocoran ${r2(L.ratio, 2)}× uji Ulangan 3 (k uji ${k5(K_REF)})</div>`);
+    <div class="text-[11px] text-slate-500 text-center">Laju kebocoran ${r2(L.ratio, 2)}× uji Ulangan 3 (k uji ${k5(K_REF)})</div>${kSVline(L)}`);
 }
 function renderLeak() {
   if (leakChart) { leakChart.destroy(); leakChart = null; }
@@ -31,7 +31,7 @@ function renderLeak() {
         <button onclick="kMult=1;renderLeak()" class="border rounded px-2 py-0.5">reset</button></label></div>
     <div class="grid md:grid-cols-2 gap-2 text-xs">
       <div class="bg-slate-50 rounded p-2"><b>k = ln(C₁ ÷ C₂) ÷ Δt</b><br><span class="text-slate-500">C₁ = rerata puncak, C₂ = rerata pengamatan terakhir, Δt = selang jam</span></div>
-      <div class="bg-slate-50 rounded p-2"><b>C(t) = C₀ · e<sup>−k·t</sup></b><br><span class="text-slate-500">C₀ = rerata pengamatan terakhir, t = sisa jam sampai jam ${endH}</span></div></div></div>
+      <div class="bg-slate-50 rounded p-2"><b>C(t) = C₀ · e<sup>−k·t</sup></b><br><span class="text-slate-500">C₀ = rerata pengamatan terakhir, t = sisa jam sampai jam ${endH}</span></div></div>${roomPanel()}</div>
     <div class="grid md:grid-cols-3 gap-3">${DOSES.map((d, i) => leakCard(d, Ls[i], endH)).join("")}</div>
     <div class="bg-white rounded-xl border p-4"><b class="text-sm">Konsentrasi aktual dan prediksi (ppm)</b> <span class="text-xs text-slate-500">garis putus-putus = prediksi</span><div class="h-[340px]"><canvas id="cvLeak"></canvas></div></div>
     <div class="bg-white rounded-xl border p-4 overflow-auto"><table class="w-full text-xs border-collapse"><thead class="bg-slate-100">

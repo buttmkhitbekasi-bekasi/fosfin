@@ -5,7 +5,7 @@ function sbReady() {
 }
 const errMsg = e => /Failed to fetch/i.test(e.message)
   ? "Gagal terhubung ke Supabase. Periksa SB_URL/SB_KEY, internet, status proyek (tidak paused), atau matikan ad-blocker."
-  : "Gagal: " + e.message;
+  : /interval_hours|jenis_uji|dim_p|dim_l|dim_t|tutup|vol_komoditas/.test(e.message) ? "Kolom baru belum ada: jalankan schema_update.sql di Supabase terlebih dahulu." : "Gagal: " + e.message;
 // ====== OFFLINE: antrean & cache di perangkat ======
 const LS = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
 const isNetErr = e => !navigator.onLine || /Failed to fetch|NetworkError|Load failed/i.test(e?.message || "");
@@ -50,7 +50,7 @@ async function loadSessions(selectId) {
     if (!isNetErr(res.error) || !cache.sessions.length) return toast(errMsg(res.error));
     data = cache.sessions; toast("Mode offline: memakai data tersimpan di perangkat");
   } else { data = res.data; cache.sessions = data; LS.set("fumi_cache", cache); }
-  $("sessSel").innerHTML = data.map(s => `<option value="${s.id}">${s.start_date} · ${s.duration_days} hari · ${s.title.slice(0, 24)}</option>`).join("");
+  $("sessSel").innerHTML = data.map(s => `<option value="${s.id}">${s.start_date} · ${s.duration_days} hari${s.interval_hours === 24 ? " · per 24 j" : ""}${s.jenis_uji === "lapang" ? " · Lapang" : ""} · ${s.title.slice(0, 24)}</option>`).join("");
   if (!data.length) { sess = null; rows = []; renderAll(); return; }
   const pick = data.find(s => s.id === selectId) || data.find(s => s.id === cache.active) || data[0];
   $("sessSel").value = pick.id; sess = pick; curHour = null; await loadRows();
@@ -65,10 +65,11 @@ async function newSession() {
   if (!sbReady()) return;
   if (!navigator.onLine) return toast("Membuat sesi baru membutuhkan koneksi internet");
   if ($("btnNew").disabled) return toast("Selesaikan dulu pengamatan jam tertinggi di sesi aktif");
+  const room = readRoomForm(); if (!room) return;
   if (!$("mDate").value) return toast("Pilih tanggal mulai dulu");
   const { data, error } = await sb.from("sessions").insert({
     title: $("mTitle").value.trim() || "MONITORING KONSENTRASI GAS FUMIGASI",
-    subtitle: $("mSub").value.trim(), start_date: $("mDate").value, duration_days: +$("mDur").value
+    subtitle: $("mSub").value.trim(), start_date: $("mDate").value, duration_days: +$("mDur").value, ...(+$("mInt").value === 24 ? { interval_hours: 24 } : {}), ...room
   }).select().single();
   if (error) return toast(errMsg(error));
   toast("Sesi dibuat"); loadSessions(data.id);

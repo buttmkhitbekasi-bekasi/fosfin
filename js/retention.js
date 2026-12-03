@@ -2,10 +2,11 @@
 const REF = { 0: 56.8, 12: 93.9, 24: 100, 36: 96.2, 48: 95.7, 60: 93.5, 72: 88.0, 84: 86.3, 96: 83.6, 108: 80.2, 120: 77.4, 132: 73.9, 144: 71.7, 156: 68.8, 168: 65.0 };
 const K_REF = leakK(REF[24], REF[168], 144);   // laju kebocoran acuan (uji Ulangan 3), per jam
 let retDose = 2, visD = [...DOSES], retChart = null;
-const badge = st => ({
+const badgeBase = st => ({
   aman: '<span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">Aman</span>',
   topup: '<span class="px-2 py-0.5 rounded bg-red-100 text-red-700 font-semibold">Di bawah rata-rata retensi</span>',
   awal: '<span class="text-slate-400">Belum dinilai (sebelum puncak)</span>' }[st] || "-");
+const badge = st => badgeBase(st) + ((st === "aman" || st === "topup") && roomIndicative() ? '<span class="ml-1 text-[10px] italic text-slate-500">(indikatif)</span>' : "");
 const stText = st => ({ aman: "Aman", topup: "Di bawah rata-rata retensi", awal: "Belum dinilai (sebelum puncak)" }[st] || "");
 function retInfo(d) { // Retensi = rerata ppm ÷ rerata ppm tertinggi × 100; status dinilai mulai jam puncak
   const H = hours(), av = H.map(h => avg(d, h, "ppm")), peak = Math.max(0, ...av.filter(x => x != null));
@@ -27,7 +28,7 @@ function renderRet() {
   }).join("");
   $("tab-ret").innerHTML = `<div class="bg-white rounded-xl border p-4 space-y-3 overflow-auto"><div class="flex gap-2 flex-wrap items-center"><b>Tabel Retensi Gas Fosfin</b>${pills}</div>
   <table class="w-full text-xs border-collapse"><thead class="bg-slate-100"><tr>${["Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Rata-rata retensi (%)", "k antar-jam (/jam)", "Keterangan"].map(t => `<th class="border p-2">${t}</th>`).join("")}</tr></thead><tbody>${body}</tbody></table>
-  <p class="text-[11px] text-slate-500">Terisi otomatis dari Form Input Lapangan. Retensi = rerata ppm ÷ rerata ppm tertinggi × 100. Penilaian dimulai saat pengukuran tertinggi tercapai (jam puncak). Sejak jam puncak: retensi di bawah rata-rata retensi uji pada jam yang sama → "Di bawah rata-rata retensi"; sama atau di atas → "Aman". k antar-jam = ln(C₁/C₂) ÷ Δt antara dua pengamatan berurutan setelah puncak.</p></div>
+  <p class="text-[11px] text-slate-500">Terisi otomatis dari Form Input Lapangan. Retensi = rerata ppm ÷ rerata ppm tertinggi × 100. Penilaian dimulai saat pengukuran tertinggi tercapai (jam puncak). Sejak jam puncak: retensi di bawah rata-rata retensi uji pada jam yang sama → "Di bawah rata-rata retensi"; sama atau di atas → "Aman". k antar-jam = ln(C₁/C₂) ÷ Δt antara dua pengamatan berurutan setelah puncak.${roomIndicative() ? " Ruang sesi ini berbeda dari ruang acuan, jadi status bersifat indikatif." : ""}</p></div>
   <div class="bg-white rounded-xl border p-4 text-xs space-y-1.5"><b class="text-sm">Kesimpulan Uji Retensi (Ulangan 3, dosis 2 gr/m³, Chamber 1, 10 Nov)</b>
   <p>• Rerata konsentrasi tertinggi 1.097 ppm dicapai pada jam 24; retensi mulai dihitung dari jam tersebut (100%).</p>
   <p>• Retensi: jam 36 = 96,2%; 48 = 95,7%; 72 = 88,0%; 96 = 83,6%; 120 = 77,4%; 144 = 71,7%; 168 = 65,0%. Gas berkurang ± 35% selama 7 hari.</p>
@@ -43,7 +44,7 @@ function renderDash() {
     const R = retInfo(d), obs = R.filter(r => r.a != null), last = obs.length ? obs[obs.length - 1] : null;
     const pk = obs.length ? Math.max(...obs.map(r => r.a)) : null, pkh = obs.find(r => r.a === pk)?.h;
     const L = leakInfo(d);
-    if (L && L.st === "topup") alerts.push(`Dosis ${d} gr/m³: prediksi jam ${L.endH} ${r2(L.predRet, 1)}% &lt; rata-rata retensi ${L.refEnd}%`);
+    if (L && L.st === "topup" && L.remain > 0) alerts.push(`Dosis ${d} gr/m³: prediksi jam ${L.endH} ${r2(L.predRet, 1)}% &lt; rata-rata retensi ${L.refEnd}%`);
     if (last && last.st === "topup") alerts.push(`Dosis ${d} gr/m³ (jam ${last.h}): retensi ${r2(last.ret, 1)}% &lt; rata-rata retensi ${last.ref}%`);
     return `<div onclick="retDose=${d};renderRet();tab('ret')" class="cursor-pointer hover:shadow-md transition bg-white rounded-xl border p-4 space-y-2" style="border-top:4px solid ${COLORS[d]}">
       <div class="flex justify-between"><b>${d} gr/m³</b><span class="text-xs text-slate-500">${obs.length}/${H.length} titik</span></div>
@@ -55,11 +56,11 @@ function renderDash() {
       <div class="grid grid-cols-3 gap-2 text-center text-xs border-t pt-2">
         <div><div class="text-slate-500">k (/jam)</div><b>${L && L.k != null ? L.k.toFixed(5) : "-"}</b></div>
         <div><div class="text-slate-500">Waktu paruh</div><b>${L && L.t12 != null ? fmt(r2(L.t12, 0)) + " j" : "-"}</b></div>
-        <div><div class="text-slate-500">Prediksi jam ${H[H.length - 1]}</div><b>${L && L.pred != null ? fmt(r2(L.pred, 0)) + " ppm" : "-"}</b><div class="text-[10px] text-slate-400">${L && L.predRet != null ? r2(L.predRet, 1) + "%" : ""}</div></div></div>
+        <div><div class="text-slate-500">${L && L.remain === 0 ? "Aktual" : "Prediksi"} jam ${H[H.length - 1]}</div><b>${L && L.pred != null ? fmt(r2(L.pred, 0)) + " ppm" : "-"}</b><div class="text-[10px] text-slate-400">${L && L.predRet != null ? r2(L.predRet, 1) + "%" : ""}</div></div></div>
       <div>${last ? badge(last.st) : '<span class="text-slate-400 text-xs">Belum ada data</span>'}</div></div>`;
   }).join("");
   const chips = DOSES.map(d => `<label class="flex items-center gap-1 text-xs"><input type="checkbox" ${visD.includes(d) ? "checked" : ""} onchange="toggleD(${d},this.checked)"><span class="w-2.5 h-2.5 rounded-full" style="background:${COLORS[d]}"></span>${d} gr/m³</label>`).join("");
-  $("tab-dash").innerHTML = `<div class="bg-white rounded-xl border p-4"><b>${sess.title}</b><div class="text-xs text-slate-500">${sess.subtitle || ""} · mulai ${sess.start_date} · ${sess.duration_days} hari</div></div>
+  $("tab-dash").innerHTML = `<div class="bg-white rounded-xl border p-4"><b>${sess.title}</b><div class="text-xs text-slate-500">${sess.subtitle || ""} · mulai ${sess.start_date} · ${sess.duration_days} hari · tiap ${sess.interval_hours || 12} jam</div><div class="text-xs text-slate-600 mt-1">${roomSummary(roomOf(sess))}</div>${roomIndicative() ? '<div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded p-2 mt-2">Ruang sesi ini berbeda dari ruang acuan (chamber 1×1×2 m, uji terap). Status retensi dan laju kebocoran dibandingkan dengan acuan tersebut dan bersifat <b>indikatif</b>; nilai k bergantung pada ukuran ruang dan penyegelan.</div>' : ""}</div>
     ${alerts.length ? `<div class="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-sm"><b>Di bawah rata-rata retensi</b><ul class="list-disc ml-5 text-xs">${alerts.map(a => `<li>${a}</li>`).join("")}</ul></div>` : ""}
     <div class="grid md:grid-cols-3 gap-3">${cards}</div>
     <div class="bg-white rounded-xl border p-4"><div class="flex flex-wrap gap-4 items-center mb-2"><b class="text-sm">Retensi vs Rata-rata Retensi Uji</b>${chips}</div><div class="h-[360px]"><canvas id="cvRet"></canvas></div></div>`;

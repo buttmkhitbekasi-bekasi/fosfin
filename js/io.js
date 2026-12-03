@@ -1,7 +1,7 @@
 function exportXlsx() {
   if (!sess) return;
   const H = hours(), wb = XLSX.utils.book_new();
-  const m = [[sess.title], [sess.subtitle], ["Mulai " + sess.start_date + ", " + sess.duration_days + " hari"], ["Dosis", "Posisi", "Satuan", ...H.map(x => x === 0 ? "T0" : x)]];
+  const m = [[sess.title], [sess.subtitle], ["Mulai " + sess.start_date + ", " + sess.duration_days + " hari" + roomTag(sess)], ["Dosis", "Posisi", "Satuan", ...H.map(x => x === 0 ? "T0" : x)]];
   DOSES.forEach(d => POS.forEach(p => ["gr", "ppm"].forEach(u => m.push([d + " gr/m3", p, u === "gr" ? "gr/m3" : "ppm", ...H.map(x => { const r = get(d, x); return (u === "gr" && r?.input_unit !== "gr_m3") ? "" : (r?.[`${p}_${u}`] ?? ""); })]))));
   DOSES.forEach(d => [["Suhu dalam", "temp_in"], ["Suhu luar", "temp_out"], ["RH dalam", "rh_in"], ["RH luar", "rh_out"]].forEach(([l, k]) => m.push([d + " gr/m3", l, "", ...H.map(x => get(d, x)?.[k] ?? "")])));
   DOSES.forEach(d => m.push([d + " gr/m3", "Jam monitoring", "", ...H.map(x => { const r = get(d, x); return r && r.measured_at ? toLocal(r.measured_at).replace("T", " ") : ""; })]));
@@ -11,7 +11,7 @@ function exportXlsx() {
   const rt = [["TABEL RETENSI GAS FOSFIN"], ["Dosis", "Waktu (jam)", "Atas (ppm)", "Tengah (ppm)", "Bawah (ppm)", "Rata-rata (ppm)", "Retensi (%)", "Penurunan (%)", "Rata-rata retensi (%)", "Keterangan"]];
   DOSES.forEach(d => retInfo(d).forEach(r => { if (r.a == null) return; const g = get(d, r.h); rt.push([d + " gr/m3", r.h, g.atas_ppm, g.tengah_ppm, g.bawah_ppm, r2(r.a), r2(r.ret, 1), r2(100 - r.ret, 1), r.ref ?? "", stText(r.st)]); }));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rt), "Retensi");
-  const lk = [["LAJU KEBOCORAN & PREDIKSI KONSENTRASI AKHIR"], ["k = ln(C1/C2) / dt ; C(t) = C0 * e^(-k*t)"], ["Dosis", "C1 puncak (ppm)", "Jam puncak", "C2 terakhir (ppm)", "Jam terakhir", "k (/jam)", "Waktu paruh (jam)", "Hilang per 12 jam (%)", "Jam prediksi", "Prediksi (ppm)", "Prediksi retensi (%)", "Rata-rata retensi uji (%)", "Keterangan"]];
+  const lk = [["LAJU KEBOCORAN & PREDIKSI KONSENTRASI AKHIR"], ["k = ln(C1/C2) / dt ; C(t) = C0 * e^(-k*t)"], [roomSummary(roomOf(sess))], ["Dosis", "C1 puncak (ppm)", "Jam puncak", "C2 terakhir (ppm)", "Jam terakhir", "k (/jam)", "Waktu paruh (jam)", "Hilang per 12 jam (%)", "Jam prediksi", "Prediksi (ppm)", "Prediksi retensi (%)", "Rata-rata retensi uji (%)", "Keterangan"]];
   DOSES.forEach(d => { const L = leakInfo(d); if (L) lk.push([d + " gr/m3", r2(L.peak), L.peakH, r2(L.last.a), L.last.h, L.k == null ? "" : +L.k.toFixed(6), L.t12 == null ? "" : r2(L.t12, 1), L.loss12 == null ? "" : r2(L.loss12, 2), L.endH, L.pred == null ? "" : r2(L.pred), L.predRet == null ? "" : r2(L.predRet, 1), L.refEnd ?? "", stText(L.st)]); });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(lk), "Kebocoran");
   XLSX.writeFile(wb, `Monitoring_Fosfin_${sess.start_date}.xlsx`);
@@ -65,7 +65,8 @@ function parseWorkbook(buf, name) {
       POS.forEach(p => { if (rc[p + "_ppm"] == null && rc[p + "_gr"] != null) rc[p + "_ppm"] = r2(rc[p + "_gr"] * K); });
     }
   });
-  sess = { id: null, title: String(a[0]?.[0] || "MONITORING KONSENTRASI GAS FUMIGASI"), subtitle: String(a[1]?.[0] || ""), start_date: dm ? dm[1] : "-", duration_days: duration };
+  const hv = hrs.filter(x => !isNaN(x)).sort((a, b) => a - b), ivImp = hv.length > 1 && hv.every((x, i) => i === 0 || x - hv[i - 1] === 24) ? 24 : 12;
+  sess = { id: null, interval_hours: ivImp, ...roomFromTag(info), title: String(a[0]?.[0] || "MONITORING KONSENTRASI GAS FUMIGASI"), subtitle: String(a[1]?.[0] || ""), start_date: dm ? dm[1] : "-", duration_days: duration };
   rows = recs; curHour = null; $("sessSel").selectedIndex = -1;
   $("srcBanner").textContent = `Mode tampilan dari file: ${name} (${recs.length} titik data). Input & penyimpanan dinonaktifkan; pilih sesi di dropdown untuk kembali ke Supabase.`;
   $("srcBanner").classList.remove("hidden");

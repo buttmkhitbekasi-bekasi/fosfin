@@ -4,7 +4,7 @@ function cardHtml(d) {
   const inp = (id, label, v) => `<label class="text-xs">${label}<input id="${id}-${d}" type="number" inputmode="decimal" step="any" min="0" value="${v ?? ""}" class="w-full border rounded p-1.5"></label>`;
   const tag = r._pending ? '<span class="text-[11px] text-amber-700">⏳ di perangkat, menunggu kirim</span>' : old ? '<span class="text-[11px] text-emerald-700">✔ sudah tersimpan</span>' : "";
   return `<div id="card-${d}" class="bg-white rounded-xl border p-4 space-y-3" style="border-top:4px solid ${COLORS[d]}">
-    <div class="flex justify-between"><b>Dosis ${d} gr/m³</b>${tag}</div>
+    <div class="flex justify-between"><div><b>Dosis ${d} gr/m³</b>${gasTxt(d)}</div>${tag}</div>
     <label class="text-xs block">Jam monitoring<input id="at-${d}" type="datetime-local" value="${r.measured_at ? toLocal(r.measured_at) : ""}" class="w-full border rounded p-1.5"></label>
     <label class="text-xs block">Satuan pencatatan<select id="un-${d}" onchange="unitChanged(${d})" class="w-full border rounded p-1.5"><option value="ppm" ${unit === "ppm" ? "selected" : ""}>ppm</option><option value="gr_m3" ${unit === "gr_m3" ? "selected" : ""}>gr/m³</option></select></label>
     <div class="grid grid-cols-3 gap-2">${POS.map(p => inp(p, p[0].toUpperCase() + p.slice(1), r[`${p}_${unit === "ppm" ? "ppm" : "gr"}`])).join("")}</div>
@@ -45,8 +45,8 @@ function validate(d, h, rec, unit, vals) {
   if (ok.length === 3) {
     const mean = ok.reduce((a, b) => a + b) / 3, ppm = unit === "ppm" ? mean : mean * K;
     if (h >= 24 && mean > 0 && (Math.max(...ok) - Math.min(...ok)) / mean > 0.5) W.push("Selisih antar posisi lebih dari 50% rerata");
-    const pa = avg(d, h - 12, "ppm");
-    if (pa && h >= 36) { const c = (ppm - pa) / pa; if (c < -0.15) W.push(`Rerata turun ${Math.round(-c * 100)}% dari jam ke-${h - 12}`); if (c > 0.15) W.push(`Rerata naik ${Math.round(c * 100)}% dari jam ke-${h - 12}`); }
+    const iv = sess.interval_hours || 12, pa = avg(d, h - iv, "ppm");
+    if (pa && h >= 36) { const c = (ppm - pa) / pa; if (c < -0.15) W.push(`Rerata turun ${Math.round(-c * 100)}% dari jam ke-${h - iv}`); if (c > 0.15) W.push(`Rerata naik ${Math.round(c * 100)}% dari jam ke-${h - iv}`); }
   }
   const rng = (v, lo, hi, n, wl, wh) => { if (v == null) return; if (v < lo || v > hi) E.push(`${n} ${v} di luar batas (${lo}–${hi})`); else if (v < wl || v > wh) W.push(`${n} ${v} tidak lazim (biasanya ${wl}–${wh})`); };
   rng(rec.temp_in, 0, 60, "Suhu dalam", 18, 38); rng(rec.temp_out, 0, 60, "Suhu luar", 18, 38);
